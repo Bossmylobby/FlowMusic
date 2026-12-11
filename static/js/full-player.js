@@ -1,0 +1,1 @@
+let favorites = new Set(window.FULL_PLAYER_FAVORITES);

@@ -445,7 +445,7 @@
                 <i class="fas fa-arrow-up"></i>
             </div>
             <div class="drop-title">Перетащите файл сюда</div>
-            <div class="drop-subtitle">MP3, WAV, OGG — до 50 МБ</div>
+            <div class="drop-subtitle">MP3, WAV, OGG — до 15 МБ</div>
             <button type="button" class="drop-btn">Выбрать файл</button>
             <input type="file" id="file-input" name="file" class="file-input" accept=".mp3,.wav,.ogg" required>
         </div>
@@ -509,7 +509,7 @@
             <div class="info-block-title">Требования</div>
             <ul>
                 <li>Форматы: MP3, WAV, OGG</li>
-                <li>Максимальный размер файла: 50 МБ</li>
+                <li>Максимальный размер файла: 15 МБ</li>
                 <li>Рекомендуемое качество: 320 kbps</li>
                 <li>Убедитесь, что у вас есть права на распространение</li>
             </ul>
@@ -524,100 +524,7 @@
 
 </div>
 
-<script>
-const fileInput   = document.getElementById('file-input');
-const filePreview = document.getElementById('file-preview');
-const fileNameEl  = document.getElementById('file-name');
-const fileSizeEl  = document.getElementById('file-size');
-const dropZone    = document.getElementById('drop-zone');
-
-// ── Выбор файла ──
-fileInput.addEventListener('change', function () {
-    handleFile(this.files[0]);
-});
-
-function handleFile(file) {
-    if (!file) return;
-
-    if (file.size > 50 * 1024 * 1024) {
-        alert('Файл слишком большой. Максимальный размер: 50 МБ');
-        fileInput.value = '';
-        return;
-    }
-
-    fileNameEl.textContent = file.name;
-    fileSizeEl.textContent = formatSize(file.size);
-    filePreview.classList.add('visible');
-
-    // Автозаполнение названия
-    const titleInput = document.querySelector('input[name="title"]');
-    if (!titleInput.value) {
-        titleInput.value = file.name
-            .replace(/\.[^/.]+$/, '')
-            .replace(/[_\-]+/g, ' ')
-            .trim();
-    }
-}
-
-function removeFile() {
-    fileInput.value = '';
-    filePreview.classList.remove('visible');
-}
-
-function formatSize(bytes) {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const s = ['B', 'KB', 'MB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + s[i];
-}
-
-// ── Drag & Drop ──
-dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('drag-over');
-});
-
-['dragleave', 'dragend'].forEach(evt =>
-    dropZone.addEventListener(evt, () => dropZone.classList.remove('drag-over'))
-);
-
-dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-    const file = e.dataTransfer.files[0];
-    if (file) {
-        // Назначаем файл через DataTransfer
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        fileInput.files = dt.files;
-        handleFile(file);
-    }
-});
-
-// ── Валидация при отправке ──
-document.getElementById('upload-form').addEventListener('submit', function (e) {
-    const duration = document.querySelector('input[name="duration"]').value.trim();
-
-    if (!fileInput.files.length) {
-        e.preventDefault();
-        alert('Пожалуйста, выберите аудиофайл');
-        return;
-    }
-
-    if (!/^\d+:\d{2}$/.test(duration)) {
-        e.preventDefault();
-        alert('Введите длительность в формате мм:сс (например: 3:45)');
-        document.querySelector('input[name="duration"]').focus();
-        return;
-    }
-
-    const [, secs] = duration.split(':');
-    if (parseInt(secs) > 59) {
-        e.preventDefault();
-        alert('Секунды должны быть от 00 до 59');
-        return;
-    }
-});
-</script>
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/upload.js') }}" defer></script>
+{% endblock %}
 {% endblock %}

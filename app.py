@@ -2,6 +2,7 @@
 MusicFlow — Flask-приложение для загрузки и прослушивания музыки.
 Локальная библиотека + WTForms + Flask-Login.
 """
+import sys  # Нужен для проверки запуска тестов
 from flask import (
     Flask, render_template, request, redirect, url_for,
     flash, send_from_directory, jsonify, abort
@@ -52,15 +53,23 @@ app.config.update(
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=os.environ.get('FLASK_ENV') == 'production',
 )
+
 # Абсолютный путь к БД
 os.makedirs(os.path.join(BASE_DIR, 'instance'), exist_ok=True)
-app.config['SQLALCHEMY_DATABASE_URI'] = (
-    'sqlite:///' + os.path.join(BASE_DIR, 'instance', 'music.db')
-)
+
+# ГЛАВНАЯ ЗАЩИТА: Если запущены тесты (pytest), используем базу в памяти.
+# Если обычный запуск — используем реальный файл music.db
+if 'pytest' in sys.modules:
+    app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
+else:
+    app.config['SQLALCHEMY_DATABASE_URI'] = (
+        'sqlite:///' + os.path.join(BASE_DIR, 'instance', 'music.db')
+    )
+
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['UPLOAD_FOLDER'] = os.path.join(BASE_DIR, 'static', 'music')
 app.config['ALLOWED_EXTENSIONS'] = {'mp3', 'wav', 'ogg'}
-app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50 МБ
+app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024  # 15 МБ
 app.config['WTF_CSRF_TIME_LIMIT'] = 3600
 
 db.init_app(app)
@@ -84,7 +93,6 @@ def load_user(user_id):
 
 # ──────────────────────────────────────────────────────────────
 #  RATE-LIMIT (in-memory)
-#  Для продакшена лучше Redis / таблица в БД.
 # ──────────────────────────────────────────────────────────────
 
 login_attempts: dict[str, list] = defaultdict(list)
@@ -93,8 +101,6 @@ BLOCK_MINUTES = 15
 
 
 def get_client_ip() -> str:
-    # Не доверяем X-Forwarded-For напрямую: клиент может подделать этот заголовок.
-    # Для reverse proxy настройте ProxyFix с известным числом доверенных прокси.
     return request.remote_addr or 'unknown'
 
 
@@ -134,12 +140,24 @@ def handle_csrf_error(e):
     return 'CSRF token недействителен или устарел. Обнови страницу и попробуй снова.', 400
 
 
+@app.errorhandler(404)
+def not_found_error(error):
+    return render_template('404.html'), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    db.session.rollback()  # Важно: откатываем транзакции при ошибке базы данных!
+    return render_template('500.html'), 500
+
+@app.errorhandler(413)
+def request_entity_too_large(error):
+    flash('Файл слишком большой. Максимальный размер: 15 МБ.', 'error')
+    return redirect(url_for('upload'))
 # ──────────────────────────────────────────────────────────────
 #  ВСПОМОГАТЕЛЬНЫЕ
 # ──────────────────────────────────────────────────────────────
 
 def safe_redirect_url() -> str:
-    """Защита от open redirect."""
     next_url = request.args.get('next') or request.form.get('next', '')
     if next_url and next_url.startswith('/') and not next_url.startswith('//') and '\\' not in next_url:
         return next_url
@@ -210,6 +228,10 @@ def upload():
             return render_template('upload.html', form=form), 500
         flash('Трек успешно загружен!', 'success')
         return redirect(url_for('show_music'))
+     # Защита от спама: не больше 100 треков на пользователя
+    if current_user.songs.count() >= 100:
+        flash('Вы достигли лимита в 100 треков. Удалите старые, чтобы загрузить новые.', 'error')
+        return redirect(url_for('profile'))
 
     return render_template('upload.html', form=form)
 
@@ -298,6 +320,7 @@ def play_song(song_id):
 
     return send_from_directory(app.config['UPLOAD_FOLDER'], song.filename)
 
+
 @app.route('/api/songs/<int:song_id>/play', methods=['POST'])
 def api_count_play(song_id):
     song = db.session.get(Song, song_id)
@@ -311,10 +334,10 @@ def api_count_play(song_id):
     db.session.refresh(song)
     return jsonify({'success': True, 'plays': song.plays})
 
+
 @app.route('/profile')
 @login_required
 def profile():
-    # Через relationship
     user_songs = current_user.songs.order_by(Song.upload_date.desc()).all()
     return render_template('profile.html', user_songs=user_songs)
 
@@ -434,9 +457,6 @@ def favorite_toggle(song_id):
 def init_db():
     with app.app_context():
         db.create_all()
-        # Пользователи создаются только через регистрацию. Не создаём
-        # аккаунт с известным демо-паролем автоматически.
-
 
 
 # ──────────────────────────────────────────────────────────────
@@ -466,13 +486,8 @@ def api_error(message: str, status: int = 400):
 #  API — треки
 # ──────────────────────────────────────────────────────────────
 
-
-
-
 @app.route('/api/songs', methods=['GET'])
 def api_get_songs():
-    # Ограничиваем размер ответа, чтобы большой каталог не перегружал сервер
-    # и браузер. Даже если клиент запросит limit=100000, вернём максимум 100.
     limit = request.args.get('limit', default=50, type=int)
     offset = request.args.get('offset', default=0, type=int)
     limit = min(max(limit or 50, 1), 100)
@@ -589,7 +604,5 @@ if __name__ == '__main__':
     print('[*] MusicFlow → http://localhost:5000')
     print('[*] API: /api/songs, /api/songs/top, /api/songs/new, /api/stats')
     if debug_mode:
-        print('[!] Режим отладки ВКЛЮЧЁН')
+        print('[!] Режим отладки ВКЛЮЧЕН')
     app.run(debug=debug_mode, host='0.0.0.0', port=5000)
-
-
