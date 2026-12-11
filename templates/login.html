@@ -163,14 +163,6 @@
     <h1 class="auth-title">Вход</h1>
     <p class="auth-sub">С возвращением в MusicFlow</p>
 
-    <div class="demo-hint" id="demo-hint">
-        <div class="demo-hint-icon"><i class="fas fa-key"></i></div>
-        <div class="demo-hint-text">
-            <strong>Тестовый аккаунт — demo</strong>
-            <span>Нажмите, чтобы заполнить автоматически</span>
-        </div>
-    </div>
-
     <form method="POST" id="login-form" novalidate>
         {{ form.hidden_tag() }}
 
@@ -199,10 +191,4 @@
     </div>
 </div>
 
-<script>
-document.getElementById('demo-hint').addEventListener('click', () => {
-    document.getElementById('username').value = 'demo';
-    document.getElementById('password').value = 'Demo@1234';
-});
-</script>
 {% endblock %}

@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}MusicFlow{% endblock %}</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon-32x32.png') }}">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
@@ -108,6 +109,9 @@
             color: var(--accent);
         }
 
+        .nav-logout-form { margin: 0; }
+        .nav-links button.nav-cta { font: inherit; cursor: pointer; background: transparent; color: var(--text-2); border: 1px solid var(--border-mid); margin-left: 8px; padding: 7px 14px; border-radius: 2px; transition: all .25s ease; }
+        .nav-links button.nav-cta:hover { border-color: rgba(102,126,234,.5); color: var(--accent); background: var(--accent-soft); }
         .nav-links a.nav-cta {
             border: 1px solid var(--border-mid);
             color: var(--text-2);
@@ -231,6 +235,72 @@
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 3px; }
         ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.14); }
+
+        /* ── Глобальный нижний плеер MusicFlow ── */
+        body { padding-bottom: 174px; }
+        .mf-player-dock {
+            position: fixed; left: 0; right: 0; bottom: 0; z-index: 900;
+            min-height: 150px; padding: 18px clamp(18px, 3vw, 48px) 14px;
+            display: grid; grid-template-columns: minmax(190px, 1fr) minmax(320px, 1.7fr) minmax(190px, 1fr);
+            align-items: center; gap: 28px;
+            background: rgba(15, 15, 23, .97); border-top: 1px solid rgba(255,255,255,.11);
+            box-shadow: 0 -12px 40px rgba(0,0,0,.32); backdrop-filter: blur(20px);
+        }
+        .mf-track-info { display:flex; align-items:center; gap:16px; min-width:0; }
+        .mf-cover { width:76px; height:76px; flex:0 0 76px; border-radius:12px; display:grid; place-items:center;
+            color:#fff; font-size:1.55rem; background:linear-gradient(135deg,#667eea,#764ba2 55%,#c06c84); }
+        .mf-track-copy { min-width:0; }
+        .mf-track-copy strong,.mf-track-copy span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .mf-track-copy strong { font-size:1rem; font-weight:500; color:#fff; }
+        .mf-track-copy span { margin-top:4px; font-size:.84rem; color:rgba(255,255,255,.52); }
+        .mf-icon-btn { border:0; background:transparent; color:rgba(255,255,255,.6); cursor:pointer; padding:10px; font-size:1.05rem; transition:.2s; }
+        .mf-icon-btn:hover,.mf-icon-btn.active { color:#8b9cff; }
+        .mf-center { width:100%; max-width:760px; justify-self:center; }
+        .mf-controls { display:flex; align-items:center; justify-content:center; gap:clamp(12px,2vw,26px); }
+        .mf-controls button { border:0; background:transparent; color:rgba(255,255,255,.72); cursor:pointer; font-size:1.1rem; padding:8px; }
+        .mf-controls button:hover,.mf-controls button.active { color:#9aaaff; }
+        .mf-controls .mf-play { width:48px; height:48px; border-radius:50%; background:#fff; color:#111; font-size:1.05rem; }
+        .mf-controls .mf-play:hover { background:#dfe4ff; color:#111; transform:scale(1.04); }
+        .mf-progress { display:grid; grid-template-columns:42px minmax(0,1fr) 42px; align-items:center; gap:12px; margin-top:10px; }
+        .mf-progress span { color:rgba(255,255,255,.42); font-size:.72rem; font-variant-numeric:tabular-nums; }
+        .mf-progress input,.mf-volume input { width:100%; accent-color:#8495ff; cursor:pointer; }
+        .mf-tools { display:flex; align-items:center; justify-content:flex-end; gap:16px; }
+        .mf-volume { display:flex; align-items:center; gap:10px; width:min(170px,55%); color:rgba(255,255,255,.55); }
+        .mf-queue-toggle { white-space:nowrap; }
+        .mf-queue-panel { position:fixed; right:28px; bottom:166px; z-index:901; width:min(390px,calc(100vw - 32px)); max-height:min(55vh,520px); overflow:auto;
+            display:none; padding:18px; border:1px solid rgba(255,255,255,.1); border-radius:16px; background:#15151f; box-shadow:0 18px 55px rgba(0,0,0,.5); }
+        .mf-queue-panel.open { display:block; }
+        .mf-queue-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+        .mf-queue-head strong { font-size:.95rem; }
+        .mf-queue-list { display:grid; gap:5px; }
+        .mf-queue-item { display:flex; align-items:center; gap:12px; width:100%; padding:10px; border:0; border-radius:9px; background:transparent; color:#fff; text-align:left; cursor:pointer; }
+        .mf-queue-item:hover,.mf-queue-item.current { background:rgba(132,149,255,.13); }
+        .mf-queue-item small { display:block; color:rgba(255,255,255,.48); margin-top:2px; }
+        .mf-queue-item span:first-child { width:22px; color:rgba(255,255,255,.4); text-align:center; }
+        .mf-queue-empty { padding:24px 8px; text-align:center; color:rgba(255,255,255,.45); font-size:.85rem; }
+        #mf-audio { display:none; }
+        @media(max-width:850px) {
+            body { padding-bottom:205px; }
+            .mf-player-dock { min-height:190px; grid-template-columns:1fr auto; gap:8px 14px; padding:12px 16px 14px; }
+            .mf-track-info { grid-column:1; grid-row:1; }
+            .mf-cover { width:54px; height:54px; flex-basis:54px; font-size:1.1rem; }
+            .mf-track-copy strong { font-size:.88rem; }
+            .mf-track-copy span { font-size:.75rem; }
+            .mf-tools { grid-column:2; grid-row:1; }
+            .mf-volume { display:none; }
+            .mf-center { grid-column:1 / -1; grid-row:2; max-width:none; }
+            .mf-controls { gap:18px; }
+            .mf-controls .mf-play { width:42px; height:42px; }
+            .mf-progress { margin-top:4px; }
+            .mf-queue-panel { right:12px; bottom:198px; }
+        }
+        @media(max-width:420px) {
+            .mf-player-dock { min-height:184px; }
+            .mf-controls { gap:10px; }
+            .mf-controls button { padding:6px; }
+            .mf-queue-toggle { font-size:.9rem; }
+        }
+
     </style>
 </head>
 <body>
@@ -255,17 +325,22 @@
                 <a href="/music"
                    class="{% if request.endpoint == 'show_music' %}active{% endif %}"
                    onclick="closeNav()">Треки</a>
-
-                {% if current_user.is_authenticated %}
+{% if current_user.is_authenticated %}
                     <a href="/upload"
                        class="{% if request.endpoint == 'upload' %}active{% endif %}"
                        onclick="closeNav()">Загрузить</a>
+                    <a href="/playlists"
+                       class="{% if request.endpoint in ['playlists', 'playlist_detail'] %}active{% endif %}"
+                       onclick="closeNav()">Плейлисты</a>
+                    <a href="/favorites"
+                       class="{% if request.endpoint == 'favorites_page' %}active{% endif %}"
+                       onclick="closeNav()">Избранное</a>
 
                     <a href="/profile"
                        class="{% if request.endpoint == 'profile' %}active{% endif %}"
                        onclick="closeNav()">{{ current_user.username }}</a>
 
-                    <a href="/logout" class="nav-cta" onclick="closeNav()">Выйти</a>
+                    <form method="post" action="{{ url_for('logout') }}" class="nav-logout-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="nav-cta" onclick="closeNav()">Выйти</button></form>
                 {% else %}
                     <a href="/login"
                        class="{% if request.endpoint == 'login' %}active{% endif %}"
@@ -296,18 +371,89 @@
         {% block content %}{% endblock %}
     </main>
 
+    <!-- Единый широкий плеер закреплён внизу и доступен на всех страницах -->
+    <aside class="mf-queue-panel" id="mf-queue-panel" aria-label="Очередь воспроизведения">
+        <div class="mf-queue-head"><strong>Очередь воспроизведения</strong><button class="mf-icon-btn" id="mf-close-queue" aria-label="Закрыть очередь"><i class="fas fa-xmark"></i></button></div>
+        <div class="mf-queue-list" id="mf-queue-list"><div class="mf-queue-empty">Загружаем музыку…</div></div>
+    </aside>
+    <section class="mf-player-dock" aria-label="Музыкальный плеер">
+        <div class="mf-track-info">
+            <div class="mf-cover"><i class="fas fa-music"></i></div>
+            <div class="mf-track-copy"><strong id="mf-title">Выбери трек</strong><span id="mf-artist">Музыка из библиотеки MusicFlow</span></div>
+            {% if current_user.is_authenticated %}
+            <button class="mf-icon-btn" id="mf-favorite" type="button" title="Добавить в избранное" aria-label="Добавить в избранное"><i class="far fa-heart"></i></button>
+            {% endif %}
+        </div>
+        <div class="mf-center">
+            <div class="mf-controls">
+                <button id="mf-shuffle" title="Перемешать" aria-label="Перемешать"><i class="fas fa-shuffle"></i></button>
+                <button id="mf-prev" title="Предыдущий трек" aria-label="Предыдущий трек"><i class="fas fa-backward-step"></i></button>
+                <button id="mf-toggle" class="mf-play" title="Воспроизвести" aria-label="Воспроизвести"><i class="fas fa-play"></i></button>
+                <button id="mf-next" title="Следующий трек" aria-label="Следующий трек"><i class="fas fa-forward-step"></i></button>
+                <button id="mf-repeat" title="Повтор выключен" aria-label="Повтор выключен"><i class="fas fa-repeat"></i></button>
+            </div>
+            <div class="mf-progress"><span id="mf-elapsed">0:00</span><input id="mf-seek" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения"><span id="mf-duration">0:00</span></div>
+        </div>
+        <div class="mf-tools">
+            <div class="mf-volume"><i class="fas fa-volume-low"></i><input id="mf-volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Громкость"><i class="fas fa-volume-high"></i></div>
+            <button class="mf-icon-btn mf-queue-toggle" id="mf-open-queue" type="button"><i class="fas fa-list-ul"></i> Очередь</button>
+        </div>
+        <audio id="mf-audio" preload="metadata"></audio>
+    </section>
+
+    <script>
+        (() => {
+            const audio = document.getElementById('mf-audio');
+            if (!audio) return;
+            const $ = id => document.getElementById(id);
+            const els = { title:$('mf-title'), artist:$('mf-artist'), toggle:$('mf-toggle'), seek:$('mf-seek'), elapsed:$('mf-elapsed'), duration:$('mf-duration'), volume:$('mf-volume'), queue:$('mf-queue-list'), panel:$('mf-queue-panel') };
+            let songs = [], index = -1, activeSongId = null, shuffled = false, repeat = 'off';
+            const favorites = new Set({% if current_user.is_authenticated %}{{ current_user.favorites|map(attribute='song_id')|list|tojson }}{% else %}[]{% endif %});
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const fmt = value => { if (!Number.isFinite(value) || value < 0) return '0:00'; return Math.floor(value/60)+':'+String(Math.floor(value%60)).padStart(2,'0'); };
+            try { const v=localStorage.getItem('musicflow-volume'); if(v!==null && Number.isFinite(Number(v))) els.volume.value=String(Math.max(0,Math.min(1,Number(v)))); } catch (_) {}
+            audio.volume=Number(els.volume.value);
+            function paintFavorite(){ const b=$('mf-favorite'); if(!b)return; const active=index>=0 && favorites.has(Number(songs[index].id)); b.classList.toggle('active',active); b.innerHTML='<i class="'+(active?'fas':'far')+' fa-heart"></i>'; b.title=active?'Убрать из избранного':'Добавить в избранное'; }
+            function renderQueue(){ els.queue.replaceChildren(); if(!songs.length){const e=document.createElement('div');e.className='mf-queue-empty';e.textContent='В библиотеке пока нет треков';els.queue.append(e);return;} songs.forEach((song,i)=>{const b=document.createElement('button');b.type='button';b.className='mf-queue-item'+(i===index?' current':'');const n=document.createElement('span');n.textContent=i===index?'▶':String(i+1);const c=document.createElement('span');c.style.minWidth='0';const t=document.createElement('strong');t.textContent=song.title||'Без названия';const a=document.createElement('small');a.textContent=song.artist||'Неизвестный исполнитель';c.append(t,a);b.append(n,c);b.addEventListener('click',()=>play(i));els.queue.append(b);}); }
+            function updatePlayButton(){const playing=!audio.paused;els.toggle.innerHTML='<i class="fas fa-'+(playing?'pause':'play')+'"></i>';els.toggle.title=playing?'Пауза':'Воспроизвести';}
+            async function play(i){if(i<0||i>=songs.length)return;index=i;const song=songs[i];activeSongId=Number(song.id);els.title.textContent=song.title||'Без названия';els.artist.textContent=song.artist||'Неизвестный исполнитель';audio.src=song.stream_url||('/play/'+song.id);els.seek.value='0';els.elapsed.textContent='0:00';els.duration.textContent='0:00';renderQueue();paintFavorite();try{await audio.play();updatePlayButton();fetch('/api/songs/'+song.id+'/play',{method:'POST',headers:{'X-CSRFToken':csrf,'Accept':'application/json'}}).catch(()=>{});}catch(error){updatePlayButton();console.warn('MusicFlow playback failed:',error);}}
+            function step(dir){if(!songs.length)return;if(shuffled&&songs.length>1){let next=index;while(next===index)next=Math.floor(Math.random()*songs.length);play(next);return;}let next=index+dir;if(next<0||next>=songs.length){if(repeat==='all')next=(next+songs.length)%songs.length;else return;}play(next);}
+            // Единственная точка запуска трека для главной, каталога и других страниц.
+            window.MusicFlowPlay = (song, queue) => {
+                if (!song || song.id === undefined) return;
+                if (Array.isArray(queue) && queue.length) songs = queue;
+                let nextIndex = songs.findIndex(item => Number(item.id) === Number(song.id));
+                if (nextIndex < 0) { songs = [song]; nextIndex = 0; }
+                if (activeSongId === Number(song.id) && audio.src && !audio.paused) { audio.pause(); return; }
+                if (activeSongId === Number(song.id) && audio.src && audio.paused) { audio.play().catch(()=>{}); return; }
+                play(nextIndex);
+            };
+            $('mf-toggle').addEventListener('click',()=>{if(index<0){if(songs.length)play(0);}else if(audio.paused)audio.play().catch(()=>{});else audio.pause();});
+            $('mf-prev').addEventListener('click',()=>{if(audio.currentTime>3)audio.currentTime=0;else step(-1);});$('mf-next').addEventListener('click',()=>step(1));
+            $('mf-shuffle').addEventListener('click',e=>{shuffled=!shuffled;e.currentTarget.classList.toggle('active',shuffled);});
+            $('mf-repeat').addEventListener('click',e=>{repeat=repeat==='off'?'all':repeat==='all'?'one':'off';e.currentTarget.classList.toggle('active',repeat!=='off');e.currentTarget.title=repeat==='one'?'Повтор трека':repeat==='all'?'Повтор очереди':'Повтор выключен';});
+            els.seek.addEventListener('input',()=>{if(Number.isFinite(audio.duration)&&audio.duration>0)audio.currentTime=Number(els.seek.value)/1000*audio.duration;});
+            els.volume.addEventListener('input',()=>{audio.volume=Number(els.volume.value);try{localStorage.setItem('musicflow-volume',els.volume.value);}catch(_){}});
+            audio.addEventListener('loadedmetadata',()=>els.duration.textContent=fmt(audio.duration));audio.addEventListener('timeupdate',()=>{els.elapsed.textContent=fmt(audio.currentTime);if(Number.isFinite(audio.duration)&&audio.duration>0&&!els.seek.matches(':active'))els.seek.value=String(Math.round(audio.currentTime/audio.duration*1000));});audio.addEventListener('play',updatePlayButton);audio.addEventListener('pause',updatePlayButton);audio.addEventListener('ended',()=>{if(repeat==='one'){audio.currentTime=0;audio.play().catch(()=>{});}else step(1);});
+            $('mf-open-queue').addEventListener('click',()=>els.panel.classList.toggle('open'));$('mf-close-queue').addEventListener('click',()=>els.panel.classList.remove('open'));
+            const fav=$('mf-favorite');if(fav)fav.addEventListener('click',async()=>{if(index<0)return;try{const r=await fetch('/favorites/toggle/'+songs[index].id,{method:'POST',headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest'}});const d=await r.json();if(!r.ok||!d.success)throw new Error();const id=Number(songs[index].id);if(d.is_favorite)favorites.add(id);else favorites.delete(id);paintFavorite();}catch(_){alert('Не удалось обновить избранное. Попробуй ещё раз.');}});
+            fetch('/api/songs?limit=100&sort=date&order=desc').then(r=>{if(!r.ok)throw new Error();return r.json();}).then(data=>{songs=data.songs||[];renderQueue();}).catch(()=>{els.queue.innerHTML='<div class="mf-queue-empty">Не удалось загрузить каталог</div>';});
+        })();
+    </script>
+
     <script>
         const burger   = document.getElementById('burger');
         const navLinks = document.getElementById('nav-links');
 
         function closeNav() {
+            if (!burger || !navLinks) return;
             burger.classList.remove('open');
             navLinks.classList.remove('open');
             burger.setAttribute('aria-expanded', 'false');
             document.body.style.overflow = '';
         }
 
-        burger.addEventListener('click', () => {
+        if (burger && navLinks) burger.addEventListener('click', () => {
             const open = navLinks.classList.toggle('open');
             burger.classList.toggle('open');
             burger.setAttribute('aria-expanded', String(open));

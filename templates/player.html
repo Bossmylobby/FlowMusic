@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Плеер — MusicFlow{% endblock %}
+{% block content %}
+<style>
+.main-content:has(.full-player-page) { max-width: none; padding: 0; }
+.full-player-page { min-height: calc(100vh - 76px); margin: -48px -40px -80px; display: grid; grid-template-columns: minmax(0,1.35fr) minmax(320px,.8fr); background: #090910; }
+.player-stage { min-width: 0; padding: clamp(24px,5vw,72px); display:flex; flex-direction:column; justify-content:center; align-items:center; border-right:1px solid rgba(255,255,255,.06); }
+.player-kicker { align-self:flex-start; color:rgba(255,255,255,.35); text-transform:uppercase; letter-spacing:2px; font-size:.72rem; margin-bottom:30px; }
+.album-art { width:min( min(62vw, 430px), 48vh ); aspect-ratio:1; border-radius:24px; background:radial-gradient(circle at 30% 25%,rgba(160,139,255,.9),transparent 34%),radial-gradient(circle at 75% 70%,rgba(38,204,190,.65),transparent 35%),linear-gradient(135deg,#25244b,#11111d 65%); box-shadow:0 30px 100px rgba(0,0,0,.5),0 0 90px rgba(102,126,234,.15); display:grid; place-items:center; position:relative; overflow:hidden; }
+.album-art:before,.album-art:after { content:""; position:absolute; border:1px solid rgba(255,255,255,.16); border-radius:50%; width:72%; aspect-ratio:1; }
+.album-art:after { width:48%; }
+.album-art i { font-size:clamp(3rem,8vw,5.5rem); color:rgba(255,255,255,.85); filter:drop-shadow(0 8px 20px rgba(0,0,0,.3)); z-index:1; }
+.track-meta { width:min(100%,560px); margin-top:34px; display:flex; align-items:center; gap:18px; }
+.track-names { min-width:0; flex:1; }
+.track-names h1 { font-size:clamp(1.35rem,3vw,2rem); font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.track-names p { color:rgba(255,255,255,.45); margin-top:5px; }
+.favorite-btn { width:46px;height:46px;border:1px solid rgba(255,255,255,.12);border-radius:50%;background:transparent;color:rgba(255,255,255,.5);cursor:pointer;font-size:1.05rem; }
+.favorite-btn.active { color:#ff6b91;border-color:rgba(255,107,145,.4); }
+.player-controls { width:min(100%,560px); margin-top:24px; }
+.control-buttons { display:flex; justify-content:center; align-items:center; gap:clamp(18px,4vw,36px); margin-bottom:22px; }
+.control-buttons button { border:0;background:transparent;color:rgba(255,255,255,.65);font-size:1.1rem;cursor:pointer;padding:9px; }
+.control-buttons button:hover,.control-buttons button.active { color:#9aaaff; }
+.control-buttons .main-toggle { width:58px;height:58px;border-radius:50%;background:#7486ee;color:white;font-size:1.25rem;box-shadow:0 8px 30px rgba(102,126,234,.28); }
+.control-buttons .main-toggle:hover { background:#8999ff;color:white;transform:scale(1.04); }
+.progress-row { display:flex;align-items:center;gap:12px;color:rgba(255,255,255,.38);font-size:.72rem;font-variant-numeric:tabular-nums; }
+.progress-row input { flex:1;min-width:0;accent-color:#8293ff;cursor:pointer; }
+.bottom-tools { width:min(100%,560px);display:flex;justify-content:center;align-items:center;gap:12px;margin-top:22px;color:rgba(255,255,255,.4); }
+.bottom-tools input { width:130px;accent-color:#8293ff; }
+.queue-panel { min-width:0; padding:36px 28px; display:flex; flex-direction:column; background:rgba(255,255,255,.012); }
+.queue-top { display:flex;justify-content:space-between;align-items:center;margin-bottom:22px; }
+.queue-top h2 { font-size:1.1rem;font-weight:500; }
+.queue-top span { color:rgba(255,255,255,.32);font-size:.78rem; }
+.queue-search { width:100%;padding:11px 13px;border-radius:9px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.04);color:white;margin-bottom:16px; }
+.queue-list { overflow:auto;max-height:calc(100vh - 250px); }
+.queue-item { display:flex;align-items:center;gap:12px;padding:12px 10px;border-radius:9px;cursor:pointer;transition:background .15s; }
+.queue-item:hover { background:rgba(255,255,255,.045); }
+.queue-item.current { background:rgba(102,126,234,.13); }
+.queue-index { width:24px;text-align:center;color:rgba(255,255,255,.25);font-size:.75rem; }
+.queue-copy { min-width:0;flex:1; }
+.queue-copy strong,.queue-copy small { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+.queue-copy strong { font-size:.84rem;font-weight:500; }
+.queue-copy small { color:rgba(255,255,255,.35);font-size:.74rem;margin-top:3px; }
+.queue-empty { color:rgba(255,255,255,.35);padding:36px 12px;text-align:center;font-size:.88rem; }
+.queue-foot { margin-top:auto;padding-top:18px;border-top:1px solid rgba(255,255,255,.06);color:rgba(255,255,255,.3);font-size:.75rem; }
+#full-audio { display:none; }
+@media(max-width:900px) { .full-player-page { grid-template-columns:1fr; margin:-32px -20px -60px; } .player-stage { padding:34px 22px 40px;border-right:0;border-bottom:1px solid rgba(255,255,255,.06); } .album-art { width:min(70vw,340px); } .queue-panel { padding:26px 20px; } .queue-list { max-height:420px; } }
+@media(max-width:520px) { .track-meta { margin-top:24px; } .control-buttons { gap:14px; } .bottom-tools input { width:100px; } }
+</style>
+<div class="full-player-page">
+  <section class="player-stage">
+    <div class="player-kicker"><i class="fas fa-wave-square"></i> MUSICFLOW PLAYER</div>
+    <div class="album-art" aria-label="Обложка трека"><i class="fas fa-music"></i></div>
+    <div class="track-meta">
+      <div class="track-names"><h1 id="now-title">Выбери трек</h1><p id="now-artist">Твоя музыка начинается здесь</p></div>
+      {% if current_user.is_authenticated %}<button class="favorite-btn" id="favorite-btn" type="button" title="Добавить в избранное" aria-label="Добавить в избранное"><i class="far fa-heart"></i></button>{% else %}<a class="favorite-btn" href="{{ url_for('login') }}" title="Войди, чтобы сохранять избранное"><i class="far fa-heart"></i></a>{% endif %}
+    </div>
+    <div class="player-controls">
+      <div class="control-buttons">
+        <button id="shuffle" title="Перемешать" aria-label="Перемешать"><i class="fas fa-shuffle"></i></button>
+        <button id="previous" title="Предыдущий трек" aria-label="Предыдущий трек"><i class="fas fa-backward-step"></i></button>
+        <button id="toggle" class="main-toggle" title="Воспроизвести" aria-label="Воспроизвести"><i class="fas fa-play"></i></button>
+        <button id="next" title="Следующий трек" aria-label="Следующий трек"><i class="fas fa-forward-step"></i></button>
+        <button id="repeat" title="Повтор выключен" aria-label="Повтор выключен"><i class="fas fa-repeat"></i></button>
+      </div>
+      <div class="progress-row"><span id="elapsed">0:00</span><input id="progress" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения"><span id="duration">0:00</span></div>
+    </div>
+    <div class="bottom-tools"><i class="fas fa-volume-low"></i><input id="volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Громкость"><i class="fas fa-volume-high"></i></div>
+    <audio id="full-audio" preload="metadata"></audio>
+  </section>
+  <aside class="queue-panel">
+    <div class="queue-top"><h2>Очередь воспроизведения</h2><span id="queue-count">Загрузка…</span></div>
+    <input id="queue-search" class="queue-search" type="search" placeholder="Найти трек в очереди…" aria-label="Поиск в очереди">
+    <div class="queue-list" id="queue-list"><div class="queue-empty">Загружаем музыкальную библиотеку…</div></div>
+    <div class="queue-foot">Музыка из библиотеки MusicFlow</div>
+  </aside>
+</div>
+<script>
+(() => {
+  const audio = document.getElementById('full-audio');
+  const queueEl = document.getElementById('queue-list');
+  const titleEl = document.getElementById('now-title');
+  const artistEl = document.getElementById('now-artist');
+  const progress = document.getElementById('progress');
+  const volume = document.getElementById('volume');
+  const toggle = document.getElementById('toggle');
+  let songs = [], currentIndex = -1, shuffle = false, repeat = 'off';
+  let favorites = new Set({{ favorite_ids|tojson }});
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+  try { const saved = localStorage.getItem('musicflow-volume'); if (saved !== null && Number.isFinite(Number(saved))) volume.value = String(Math.min(1,Math.max(0,Number(saved)))); } catch (_) {}
+  audio.volume = Number(volume.value);
+  const time = n => { if (!Number.isFinite(n) || n < 0) return '0:00'; return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'); };
+  function renderQueue(filter='') {
+    queueEl.innerHTML = '';
+    const needle = filter.trim().toLowerCase();
+    const visible = songs.map((song,index)=>({song,index})).filter(x => !needle || (x.song.title+' '+x.song.artist).toLowerCase().includes(needle));
+    if (!visible.length) { queueEl.innerHTML = '<div class="queue-empty">'+(songs.length?'Ничего не найдено':'В библиотеке пока нет треков')+'</div>'; return; }
+    visible.forEach(({song,index}) => {
+      const row = document.createElement('button'); row.type='button'; row.className='queue-item'+(index===currentIndex?' current':'');
+      const number=document.createElement('span'); number.className='queue-index'; number.textContent=index===currentIndex?'▶':String(index+1);
+      const copy=document.createElement('span'); copy.className='queue-copy';
+      const name=document.createElement('strong'); name.textContent=song.title||'Без названия';
+      const artist=document.createElement('small'); artist.textContent=song.artist||'Неизвестный исполнитель';
+      copy.append(name,artist); row.append(number,copy); row.addEventListener('click',()=>play(index)); queueEl.appendChild(row);
+    });
+  }
+  function updateControls() { const playing=!audio.paused; toggle.innerHTML='<i class="fas fa-'+(playing?'pause':'play')+'"></i>'; toggle.title=playing?'Пауза':'Воспроизвести'; }
+  async function countPlay(id) { try { await fetch('/api/songs/'+id+'/play',{method:'POST'}); } catch (_) {} }
+  function play(index) {
+    if (!songs.length || index<0 || index>=songs.length) return;
+    currentIndex=index; const song=songs[index];
+    titleEl.textContent=song.title||'Без названия'; artistEl.textContent=song.artist||'Неизвестный исполнитель';
+    audio.src='/play/'+encodeURIComponent(song.id); progress.value='0';
+    document.getElementById('elapsed').textContent='0:00'; document.getElementById('duration').textContent='0:00';
+    renderQueue(document.getElementById('queue-search').value);
+    updateFavoriteButton();
+    audio.play().then(updateControls).catch(()=>{updateControls(); alert('Не удалось воспроизвести этот файл. Возможно, он был удалён.');});
+    countPlay(song.id);
+  }
+  function move(direction) {
+    if (!songs.length) return;
+    if (shuffle && songs.length>1) { let next=currentIndex; while(next===currentIndex) next=Math.floor(Math.random()*songs.length); play(next); return; }
+    let next=currentIndex+direction;
+    if (next<0 || next>=songs.length) { if(repeat==='all') next=(next+ songs.length)%songs.length; else return; }
+    play(next);
+  }
+  function updateFavoriteButton() {
+    const btn=document.getElementById('favorite-btn'); if(!btn) return;
+    const active=currentIndex>=0 && favorites.has(Number(songs[currentIndex].id));
+    btn.classList.toggle('active',active); btn.innerHTML='<i class="'+(active?'fas':'far')+' fa-heart"></i>';
+    btn.title=active?'Убрать из избранного':'Добавить в избранное';
+  }
+  const favoriteBtn=document.getElementById('favorite-btn');
+  if(favoriteBtn) favoriteBtn.addEventListener('click',async()=>{
+    if(currentIndex<0) return;
+    try {
+      const response=await fetch('/favorites/toggle/'+songs[currentIndex].id,{method:'POST',headers:{'X-CSRFToken':csrfToken,'X-Requested-With':'XMLHttpRequest'}});
+      const data=await response.json(); if(!response.ok||!data.success) throw new Error();
+      const id=Number(songs[currentIndex].id); if(data.is_favorite) favorites.add(id); else favorites.delete(id); updateFavoriteButton();
+    } catch (_) { alert('Не удалось обновить избранное. Попробуй ещё раз.'); }
+  });
+  toggle.addEventListener('click',()=>{ if(currentIndex<0) { if(songs.length) play(0); return; } if(audio.paused) audio.play().catch(()=>{}); else audio.pause(); });
+  document.getElementById('previous').addEventListener('click',()=>{ if(audio.currentTime>3) audio.currentTime=0; else move(-1); });
+  document.getElementById('next').addEventListener('click',()=>move(1));
+  document.getElementById('shuffle').addEventListener('click',e=>{shuffle=!shuffle;e.currentTarget.classList.toggle('active',shuffle);});
+  document.getElementById('repeat').addEventListener('click',e=>{repeat=repeat==='off'?'all':repeat==='all'?'one':'off';e.currentTarget.classList.toggle('active',repeat!=='off');e.currentTarget.title=repeat==='one'?'Повтор трека':repeat==='all'?'Повтор очереди':'Повтор выключен';});
+  progress.addEventListener('input',()=>{if(Number.isFinite(audio.duration)&&audio.duration>0) audio.currentTime=Number(progress.value)/1000*audio.duration;});
+  volume.addEventListener('input',()=>{audio.volume=Number(volume.value);try{localStorage.setItem('musicflow-volume',volume.value);}catch(_){}});
+  audio.addEventListener('loadedmetadata',()=>document.getElementById('duration').textContent=time(audio.duration));
+  audio.addEventListener('timeupdate',()=>{document.getElementById('elapsed').textContent=time(audio.currentTime);if(Number.isFinite(audio.duration)&&audio.duration>0&&!progress.matches(':active'))progress.value=String(Math.round(audio.currentTime/audio.duration*1000));});
+  audio.addEventListener('play',updateControls); audio.addEventListener('pause',updateControls);
+  audio.addEventListener('ended',()=>{if(repeat==='one'){audio.currentTime=0;audio.play().catch(()=>{});}else move(1);});
+  document.getElementById('queue-search').addEventListener('input',e=>renderQueue(e.target.value));
+  fetch('/api/songs?limit=100&sort=date&order=desc').then(r=>{if(!r.ok)throw new Error();return r.json();}).then(data=>{songs=data.songs||[];document.getElementById('queue-count').textContent=songs.length+' треков'+(data.total>songs.length?' · первые 100':'');renderQueue();if(songs.length) { /* очередь готова, старт вручную */ }}).catch(()=>{queueEl.innerHTML='<div class="queue-empty">Не удалось загрузить каталог. Обнови страницу.</div>';document.getElementById('queue-count').textContent='Ошибка';});
+})();
+</script>
+{% endblock %}

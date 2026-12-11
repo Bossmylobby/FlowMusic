@@ -67,19 +67,6 @@
         animation: spin 0.75s linear infinite; margin: 0 auto 14px;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .player {
-        position: fixed; bottom: 0; left: 0; right: 0; background: rgba(10,10,18,0.98);
-        border-top: 1px solid rgba(255,255,255,0.08); backdrop-filter: blur(16px);
-        padding: 14px 32px; display: none; align-items: center; gap: 20px; z-index: 300;
-    }
-    .player.on { display: flex; }
-    .player-info { flex: 1; min-width: 0; }
-    .player-title { font-size: 0.92rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .player-artist { font-size: 0.78rem; color: rgba(255,255,255,0.4); margin-top: 2px; }
-    .player-audio { flex: 2; max-width: 520px; }
-    .player-audio audio { width: 100%; height: 34px; accent-color: #667eea; }
-    .player-close { background: none; border: none; color: rgba(255,255,255,0.3); cursor: pointer; font-size: 0.95rem; padding: 6px; }
-    .player-close:hover { color: #fff; }
     .toast {
         position: fixed; bottom: 88px; right: 22px; background: rgba(15,15,25,0.97);
         border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 11px 18px;
@@ -87,12 +74,7 @@
         animation: slideUp 0.25s ease; max-width: 300px;
     }
     @keyframes slideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-    @media (max-width: 800px) {
-        .track-item, .track-head { grid-template-columns: 36px 1fr 100px; }
-        .t-artist, .t-plays, .t-genre { display: none; }
-        .player { padding: 12px 14px; }
-        .player-audio { display: none; }
-    }
+    @media (max-width: 800px) { .track-item, .track-head { grid-template-columns: 36px 1fr 100px; } .t-artist, .t-plays, .t-genre { display: none; } }
 </style>
 
 <div class="page-head">
@@ -123,156 +105,78 @@
     <div>#</div><div>Название</div><div>Исполнитель</div><div>Жанр</div><div>▶</div><div>Действия</div>
 </div>
 <div id="tracks"><div class="state"><div class="spinner"></div><p>Загрузка...</p></div></div>
-
-<div class="player" id="player">
-    <div class="player-info">
-        <div class="player-title" id="player-title">—</div>
-        <div class="player-artist" id="player-artist">—</div>
-    </div>
-    <div class="player-audio"><audio id="audio" controls></audio></div>
-    <button class="player-close" id="player-close" title="Закрыть"><i class="fas fa-times"></i></button>
-</div>
+<button class="act-btn" id="load-more" type="button" style="display:none;margin:20px auto;">Загрузить ещё</button>
 
 <script>
-let currentId = null, searchTimer = null;
-const audio = document.getElementById('audio');
-const player = document.getElementById('player');
+let searchTimer = null;
+const PAGE_SIZE = 50;
+let currentOffset = 0, totalTracks = 0, requestVersion = 0, queue = [];
+const tracksEl = document.getElementById('tracks');
+const infoEl = document.getElementById('info');
+const moreButton = document.getElementById('load-more');
+const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
-async function loadTracks() {
-    const search = document.getElementById('search').value.trim();
-    const genre = document.getElementById('genre').value;
-    const sort = document.getElementById('sort').value;
-    const [sortBy, sortOrd] = sort.split('_');
-    const p = new URLSearchParams({ sort: sortBy, order: sortOrd });
-    if (search) p.set('search', search);
-    if (genre) p.set('genre', genre);
-    document.getElementById('tracks').innerHTML = '<div class="state"><div class="spinner"></div><p>Загрузка...</p></div>';
-    try {
-        const res = await fetch('/api/songs?' + p);
-        const data = await res.json();
-        if (!data.success) throw new Error(data.error || 'Ошибка');
-        document.getElementById('info').textContent = data.total === 0 ? 'Треков пока нет' : 'Треков: ' + data.total;
-        renderTracks(data.songs || []);
-    } catch (e) {
-        document.getElementById('tracks').innerHTML = '<div class="state"><i class="fas fa-exclamation-triangle"></i><p>' + e.message + '</p></div>';
-    }
+async function loadTracks(reset = true) {
+  const requestId = ++requestVersion;
+  if (reset) { currentOffset = 0; tracksEl.innerHTML = '<div class="state"><div class="spinner"></div><p>Загрузка…</p></div>'; queue = []; }
+  moreButton.disabled = true; moreButton.textContent = 'Загрузка…';
+  const params = new URLSearchParams({limit:String(PAGE_SIZE),offset:String(currentOffset)});
+  const search = document.getElementById('search').value.trim();
+  const genre = document.getElementById('genre').value;
+  const sortValue = document.getElementById('sort').value.split('_');
+  if (search) params.set('search', search);
+  if (genre) params.set('genre', genre);
+  params.set('sort', sortValue[0]); params.set('order', sortValue[1] || 'desc');
+  try {
+    const response = await fetch('/api/songs?' + params.toString(), {headers:{'Accept':'application/json'}});
+    if (!response.ok) throw new Error('Не удалось загрузить каталог (' + response.status + ')');
+    const data = await response.json();
+    if (requestId !== requestVersion) return;
+    if (!data.success) throw new Error(data.error || 'Ошибка каталога');
+    totalTracks = Number(data.total || 0);
+    if (reset) tracksEl.replaceChildren();
+    queue = reset ? (data.songs || []) : queue.concat(data.songs || []);
+    renderTracks(data.songs || [], !reset);
+    currentOffset += (data.songs || []).length;
+    infoEl.textContent = `Найдено: ${totalTracks} · Показано: ${currentOffset}`;
+    moreButton.style.display = currentOffset < totalTracks ? 'block' : 'none';
+    moreButton.disabled = false; moreButton.textContent = 'Загрузить ещё';
+    if (!totalTracks) tracksEl.innerHTML = '<div class="state"><i class="fas fa-music"></i><p>По твоему запросу ничего не найдено.</p></div>';
+  } catch (error) {
+    if (requestId !== requestVersion) return;
+    if (reset) tracksEl.replaceChildren();
+    const state = document.createElement('div'); state.className = 'state';
+    const message = document.createElement('p'); message.textContent = error.message || 'Ошибка загрузки'; state.append(message); tracksEl.append(state);
+    moreButton.disabled = false; moreButton.textContent = 'Повторить'; moreButton.style.display = 'block';
+  }
+}
+
+function renderTracks(items, append = false) {
+  if (!append) tracksEl.replaceChildren();
+  items.forEach((song, i) => {
+    const row = document.createElement('div'); row.className = 'track-item'; row.id = 'row-' + song.id;
+    const cells = [String(currentOffset + i + 1), song.title || 'Без названия', song.artist || 'Неизвестный исполнитель', song.genre || '—', String(song.plays || 0)];
+    row.innerHTML = `<div class="t-num">${cells[0]}</div><div><div class="t-title"></div><div class="t-artist-sub"></div></div><div class="t-artist"></div><div class="t-genre"><span></span></div><div class="t-plays"></div><div class="t-actions"><button class="act-btn play" type="button"><i class="fas fa-play"></i><span>Слушать</span></button></div>`;
+    row.querySelector('.t-title').textContent = cells[1]; row.querySelector('.t-artist-sub').textContent = cells[2];
+    row.querySelector('.t-artist').textContent = cells[2]; row.querySelector('.t-genre span').textContent = cells[3]; row.querySelector('.t-plays').textContent = cells[4];
+    row.querySelector('button').addEventListener('click', () => { if (window.MusicFlowPlay) window.MusicFlowPlay(song, queue); });
+    tracksEl.append(row);
+  });
 }
 
 async function loadGenres() {
-    try {
-        const res = await fetch('/api/genres');
-        const data = await res.json();
-        if (!data.success) return;
-        const sel = document.getElementById('genre');
-        (data.genres || []).forEach(g => {
-            const o = document.createElement('option');
-            o.value = g.genre; o.textContent = g.genre + ' (' + g.count + ')';
-            sel.appendChild(o);
-        });
-    } catch (e) {}
+  try {
+    const response = await fetch('/api/genres'); if (!response.ok) return;
+    const data = await response.json(); if (!data.success) return;
+    const select = document.getElementById('genre');
+    (data.genres || []).forEach(item => { const option = document.createElement('option'); option.value=item.genre; option.textContent=`${item.genre} (${item.count})`; select.append(option); });
+  } catch (_) {}
 }
 
-function renderTracks(songs) {
-    const c = document.getElementById('tracks');
-    if (!songs.length) {
-        c.innerHTML = '<div class="state"><i class="fas fa-music"></i><p>Треков нет. <a href="/upload">Загрузи первый</a></p></div>';
-        return;
-    }
-    c.innerHTML = '';
-    songs.forEach((s, i) => {
-        const id = String(s.id);
-        const playing = id === String(currentId);
-        const row = document.createElement('div');
-        row.className = 'track-item' + (playing ? ' now-playing' : '');
-        row.id = 'row-' + id;
-        row.innerHTML =
-            '<div class="t-num">' + (i + 1) + '</div>' +
-            '<div><div class="t-title">' + esc(s.title) + '</div><div class="t-artist-sub">' + esc(s.artist) + '</div></div>' +
-            '<div class="t-artist">' + esc(s.artist) + '</div>' +
-            '<div class="t-genre"><span>' + esc(s.genre || '—') + '</span></div>' +
-            '<div class="t-plays" data-plays="' + id + '">' + (s.plays || 0) + '</div>' +
-            '<div class="t-actions"><button class="act-btn play' + (playing && !audio.paused ? ' on' : '') + '" id="btn-' + id + '" ' +
-            'onclick="play(\'' + id + '\',\'' + escJ(s.title) + '\',\'' + escJ(s.artist) + '\')">' +
-            '<i class="fas ' + (playing && !audio.paused ? 'fa-pause' : 'fa-play') + '"></i>' +
-            '<span>' + (playing && !audio.paused ? 'Пауза' : 'Слушать') + '</span></button></div>';
-        c.appendChild(row);
-    });
-}
-
-async function countPlay(id) {
-    try {
-        const r = await fetch('/api/songs/' + id + '/play', { method: 'POST' });
-        const d = await r.json();
-        if (d.success) {
-            const el = document.querySelector('[data-plays="' + id + '"]');
-            if (el) el.textContent = d.plays;
-        }
-    } catch (e) {}
-}
-
-function play(id, title, artist) {
-    if (currentId === id) {
-        audio.paused ? audio.play() : audio.pause();
-        updateBtn(id, !audio.paused);
-        return;
-    }
-    if (currentId) {
-        updateBtn(currentId, false);
-        const old = document.getElementById('row-' + currentId);
-        if (old) old.classList.remove('now-playing');
-    }
-    currentId = id;
-    countPlay(id);
-    audio.src = '/play/' + id;
-    audio.play().catch(function () { toast('Файл недоступен — загрузи трек заново'); });
-    document.getElementById('player-title').textContent = title;
-    document.getElementById('player-artist').textContent = artist;
-    player.classList.add('on');
-    updateBtn(id, true);
-    const row = document.getElementById('row-' + id);
-    if (row) row.classList.add('now-playing');
-    toast('▶ ' + title + ' — ' + artist);
-}
-
-function updateBtn(id, playing) {
-    const btn = document.getElementById('btn-' + id);
-    if (!btn) return;
-    btn.classList.toggle('on', playing);
-    const ico = btn.querySelector('i');
-    const span = btn.querySelector('span');
-    if (ico) ico.className = 'fas ' + (playing ? 'fa-pause' : 'fa-play');
-    if (span) span.textContent = playing ? 'Пауза' : 'Слушать';
-}
-
-audio.onended = function () { updateBtn(currentId, false); };
-audio.onpause = function () { if (!audio.ended) updateBtn(currentId, false); };
-audio.onplay = function () { updateBtn(currentId, true); };
-
-document.getElementById('player-close').onclick = function () {
-    audio.pause(); audio.src = '';
-    player.classList.remove('on');
-    if (currentId) { updateBtn(currentId, false); currentId = null; }
-};
-
-function toast(msg) {
-    const old = document.querySelector('.toast');
-    if (old) old.remove();
-    const el = document.createElement('div');
-    el.className = 'toast'; el.textContent = msg;
-    document.body.appendChild(el);
-    setTimeout(function () { el.remove(); }, 3000);
-}
-function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-function escJ(s) { return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-
-document.getElementById('search').addEventListener('input', function () {
-    clearTimeout(searchTimer); searchTimer = setTimeout(loadTracks, 350);
-});
-document.getElementById('genre').addEventListener('change', loadTracks);
-document.getElementById('sort').addEventListener('change', loadTracks);
-loadGenres();
-loadTracks();
+document.getElementById('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer=setTimeout(()=>loadTracks(true),300); });
+document.getElementById('genre').addEventListener('change',()=>loadTracks(true));
+document.getElementById('sort').addEventListener('change',()=>loadTracks(true));
+moreButton.addEventListener('click',()=>loadTracks(false));
+loadGenres(); loadTracks(true);
 </script>
 {% endblock %}

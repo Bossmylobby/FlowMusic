@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Избранное — MusicFlow{% endblock %}
+{% block content %}
+<style>.favorites-page{max-width:1000px;margin:0 auto}.favorites-page h1{font-size:2rem;font-weight:500}.favorites-page>p{color:rgba(255,255,255,.4);margin:7px 0 28px}.fav-row{display:grid;grid-template-columns:42px 1fr auto;gap:12px;align-items:center;padding:14px 12px;border-bottom:1px solid rgba(255,255,255,.06)}.fav-row .n{color:rgba(255,255,255,.28);text-align:center}.fav-row strong{font-weight:500}.fav-row small{display:block;color:rgba(255,255,255,.38);margin-top:3px}.fav-row form button{border:0;background:transparent;color:#ff7894;cursor:pointer;padding:8px}.empty-fav{padding:55px;text-align:center;color:rgba(255,255,255,.35);border:1px dashed rgba(255,255,255,.1);border-radius:12px}</style>
+<div class="favorites-page"><h1><i class="fas fa-heart" style="color:#ff7894"></i> Избранное</h1><p>Треки, которые ты сохранил.</p>
+{% for song in songs %}<div class="fav-row"><span class="n">{{ loop.index }}</span><div><strong>{{ song.title }}</strong><small>{{ song.artist }} · {{ song.genre }}</small></div><form method="post" action="{{ url_for('favorite_toggle', song_id=song.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" title="Убрать из избранного"><i class="fas fa-heart"></i></button></form></div>{% else %}<div class="empty-fav"><i class="far fa-heart" style="font-size:2rem;display:block;margin-bottom:12px"></i>Пока нет избранных треков. Добавляй их в полноэкранном плеере.</div>{% endfor %}
+</div>
+{% endblock %}

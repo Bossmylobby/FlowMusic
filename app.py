@@ -12,13 +12,14 @@ from flask_login import (
 )
 from flask_wtf.csrf import CSRFProtect, CSRFError
 from werkzeug.utils import secure_filename
+from sqlalchemy.exc import IntegrityError
 from dotenv import load_dotenv
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import os
 import uuid
 
-from models import db, Users, Song
+from models import db, Users, Song, Playlist, PlaylistTrack, Favorite
 from forms import LoginForm, RegistrationForm, UploadForm
 
 # ──────────────────────────────────────────────────────────────
@@ -34,16 +35,23 @@ load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 app = Flask(__name__)
 
-_secret = os.environ.get('SECRET_KEY')
-if not _secret or _secret == 'замени-на-случайную-строку-минимум-32-символа':
+_secret = os.environ.get('SECRET_KEY', '').strip()
+if not _secret or _secret.startswith('replace-this') or len(_secret) < 32:
+    if os.environ.get('FLASK_DEBUG', '0') != '1':
+        raise RuntimeError(
+            'Задай SECRET_KEY длиной не менее 32 символов в .env. '
+            'Сгенерировать: python -c "import secrets; print(secrets.token_hex(32))"'
+        )
     import secrets
     _secret = secrets.token_hex(32)
-    print(
-        '[!] SECRET_KEY не задан в .env — используется временный ключ. '
-        'Сессии сбросятся при перезапуске!'
-    )
+    print('[!] Используется временный SECRET_KEY для локальной разработки.')
 
-app.config['SECRET_KEY'] = _secret
+app.config.update(
+    SECRET_KEY=_secret,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=os.environ.get('FLASK_ENV') == 'production',
+)
 # Абсолютный путь к БД
 os.makedirs(os.path.join(BASE_DIR, 'instance'), exist_ok=True)
 app.config['SQLALCHEMY_DATABASE_URI'] = (
@@ -68,7 +76,10 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 @login_manager.user_loader
 def load_user(user_id):
-    return db.session.get(Users, int(user_id))
+    try:
+        return db.session.get(Users, int(user_id))
+    except (TypeError, ValueError):
+        return None
 
 
 # ──────────────────────────────────────────────────────────────
@@ -82,11 +93,9 @@ BLOCK_MINUTES = 15
 
 
 def get_client_ip() -> str:
-    return (
-        request.headers.get('X-Forwarded-For', request.remote_addr or 'unknown')
-        .split(',')[0]
-        .strip()
-    )
+    # Не доверяем X-Forwarded-For напрямую: клиент может подделать этот заголовок.
+    # Для reverse proxy настройте ProxyFix с известным числом доверенных прокси.
+    return request.remote_addr or 'unknown'
 
 
 def is_ip_blocked(ip: str) -> bool:
@@ -120,8 +129,9 @@ def set_security_headers(response):
 
 @app.errorhandler(CSRFError)
 def handle_csrf_error(e):
-    flash('Форма устарела. Пожалуйста, попробуйте снова.', 'error')
-    return redirect(request.referrer or url_for('home'))
+    if request.accept_mimetypes.best == 'application/json':
+        return jsonify({'success': False, 'error': 'CSRF-токен недействителен или устарел.'}), 400
+    return 'CSRF token недействителен или устарел. Обнови страницу и попробуй снова.', 400
 
 
 # ──────────────────────────────────────────────────────────────
@@ -131,7 +141,7 @@ def handle_csrf_error(e):
 def safe_redirect_url() -> str:
     """Защита от open redirect."""
     next_url = request.args.get('next') or request.form.get('next', '')
-    if next_url and next_url.startswith('/') and not next_url.startswith('//'):
+    if next_url and next_url.startswith('/') and not next_url.startswith('//') and '\\' not in next_url:
         return next_url
     return url_for('home')
 
@@ -169,20 +179,35 @@ def upload():
     form = UploadForm()
     if form.validate_on_submit():
         file = form.file.data
-        original_ext = secure_filename(file.filename).rsplit('.', 1)[-1].lower()
+        safe_name = secure_filename(file.filename or '')
+        if '.' not in safe_name:
+            flash('Не удалось определить формат аудиофайла.', 'error')
+            return render_template('upload.html', form=form), 400
+        original_ext = safe_name.rsplit('.', 1)[-1].lower()
+        if original_ext not in app.config['ALLOWED_EXTENSIONS']:
+            flash('Этот формат аудио не поддерживается.', 'error')
+            return render_template('upload.html', form=form), 400
         filename = f'{uuid.uuid4().hex}.{original_ext}'
-        file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-
-        song = Song(
-            title=sanitize_text(form.title.data),
-            artist=sanitize_text(form.artist.data),
-            genre=form.genre.data,
-            duration=form.duration.data.strip(),
-            filename=filename,
-            user_id=current_user.id,
-        )
-        db.session.add(song)
-        db.session.commit()
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+        try:
+            file.save(filepath)
+            song = Song(
+                title=sanitize_text(form.title.data),
+                artist=sanitize_text(form.artist.data),
+                genre=form.genre.data,
+                duration=form.duration.data.strip(),
+                filename=filename,
+                user_id=current_user.id,
+            )
+            db.session.add(song)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            if os.path.exists(filepath):
+                os.remove(filepath)
+            app.logger.exception('Не удалось сохранить загруженный трек')
+            flash('Не удалось сохранить трек. Попробуй ещё раз.', 'error')
+            return render_template('upload.html', form=form), 500
         flash('Трек успешно загружен!', 'success')
         return redirect(url_for('show_music'))
 
@@ -202,7 +227,12 @@ def register():
         )
         user.set_password(form.password.data)
         db.session.add(user)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash('Такое имя пользователя или email уже заняты.', 'error')
+            return render_template('register.html', form=form), 409
         login_user(user)
         flash('Регистрация успешна! Добро пожаловать!', 'success')
         return redirect(url_for('home'))
@@ -248,7 +278,7 @@ def login():
     return render_template('login.html', form=form)
 
 
-@app.route('/logout')
+@app.route('/logout', methods=['POST'])
 @login_required
 def logout():
     logout_user()
@@ -269,7 +299,6 @@ def play_song(song_id):
     return send_from_directory(app.config['UPLOAD_FOLDER'], song.filename)
 
 @app.route('/api/songs/<int:song_id>/play', methods=['POST'])
-@csrf.exempt
 def api_count_play(song_id):
     song = db.session.get(Song, song_id)
     if not song:
@@ -277,8 +306,9 @@ def api_count_play(song_id):
     path = os.path.join(app.config['UPLOAD_FOLDER'], song.filename or '')
     if not song.filename or not os.path.isfile(path):
         return jsonify({'success': False, 'error': 'Файл отсутствует'}), 404
-    song.plays = (song.plays or 0) + 1
+    db.session.query(Song).filter_by(id=song.id).update({Song.plays: db.func.coalesce(Song.plays, 0) + 1})
     db.session.commit()
+    db.session.refresh(song)
     return jsonify({'success': True, 'plays': song.plays})
 
 @app.route('/profile')
@@ -290,20 +320,122 @@ def profile():
 
 
 # ──────────────────────────────────────────────────────────────
+#  ПОЛНОЭКРАННЫЙ ПЛЕЕР, ПЛЕЙЛИСТЫ И ИЗБРАННОЕ
+# ──────────────────────────────────────────────────────────────
+
+def owned_playlist_or_404(playlist_id: int) -> Playlist:
+    playlist = db.session.get(Playlist, playlist_id)
+    if playlist is None or playlist.user_id != current_user.id:
+        abort(404)
+    return playlist
+
+
+@app.route('/playlists', methods=['GET', 'POST'])
+@login_required
+def playlists():
+    if request.method == 'POST':
+        name = sanitize_text(request.form.get('name'), 60)
+        description = sanitize_text(request.form.get('description'), 240)
+        if not name:
+            flash('Укажи название плейлиста.', 'error')
+        else:
+            playlist = Playlist(name=name, description=description, user_id=current_user.id)
+            db.session.add(playlist)
+            db.session.commit()
+            flash('Плейлист создан!', 'success')
+            return redirect(url_for('playlist_detail', playlist_id=playlist.id))
+    user_playlists = Playlist.query.filter_by(user_id=current_user.id).order_by(Playlist.created_at.desc()).all()
+    return render_template('playlists.html', playlists=user_playlists)
+
+
+@app.route('/playlists/<int:playlist_id>')
+@login_required
+def playlist_detail(playlist_id):
+    playlist = owned_playlist_or_404(playlist_id)
+    tracks = [link.song for link in playlist.tracks if link.song is not None]
+    songs = Song.query.order_by(Song.title.asc()).all()
+    existing_ids = {song.id for song in tracks}
+    available_songs = [song for song in songs if song.id not in existing_ids]
+    return render_template('playlist_detail.html', playlist=playlist, tracks=tracks, available_songs=available_songs)
+
+
+@app.route('/playlists/<int:playlist_id>/add', methods=['POST'])
+@login_required
+def playlist_add_track(playlist_id):
+    playlist = owned_playlist_or_404(playlist_id)
+    song_id = request.form.get('song_id', type=int)
+    song = db.session.get(Song, song_id) if song_id else None
+    if song is None:
+        flash('Выбери существующий трек.', 'error')
+    elif PlaylistTrack.query.filter_by(playlist_id=playlist.id, song_id=song.id).first():
+        flash('Этот трек уже есть в плейлисте.', 'info')
+    else:
+        position = db.session.query(db.func.max(PlaylistTrack.position)).filter_by(playlist_id=playlist.id).scalar()
+        db.session.add(PlaylistTrack(playlist_id=playlist.id, song_id=song.id, position=(position or 0) + 1))
+        db.session.commit()
+        flash('Трек добавлен в плейлист.', 'success')
+    return redirect(url_for('playlist_detail', playlist_id=playlist.id))
+
+
+@app.route('/playlists/<int:playlist_id>/remove/<int:song_id>', methods=['POST'])
+@login_required
+def playlist_remove_track(playlist_id, song_id):
+    playlist = owned_playlist_or_404(playlist_id)
+    link = PlaylistTrack.query.filter_by(playlist_id=playlist.id, song_id=song_id).first()
+    if link:
+        db.session.delete(link)
+        db.session.commit()
+        flash('Трек удалён из плейлиста.', 'success')
+    return redirect(url_for('playlist_detail', playlist_id=playlist.id))
+
+
+@app.route('/playlists/<int:playlist_id>/delete', methods=['POST'])
+@login_required
+def playlist_delete(playlist_id):
+    playlist = owned_playlist_or_404(playlist_id)
+    db.session.delete(playlist)
+    db.session.commit()
+    flash('Плейлист удалён.', 'success')
+    return redirect(url_for('playlists'))
+
+
+@app.route('/favorites')
+@login_required
+def favorites_page():
+    favorites = Favorite.query.filter_by(user_id=current_user.id).order_by(Favorite.created_at.desc()).all()
+    songs = [item.song for item in favorites if item.song is not None]
+    return render_template('favorites.html', songs=songs)
+
+
+@app.route('/favorites/toggle/<int:song_id>', methods=['POST'])
+@login_required
+def favorite_toggle(song_id):
+    song = db.session.get(Song, song_id)
+    if song is None:
+        abort(404)
+    favorite = Favorite.query.filter_by(user_id=current_user.id, song_id=song.id).first()
+    if favorite:
+        db.session.delete(favorite)
+        message = 'Трек удалён из избранного.'
+    else:
+        db.session.add(Favorite(user_id=current_user.id, song_id=song.id))
+        message = 'Трек добавлен в избранное.'
+    db.session.commit()
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return jsonify({'success': True, 'is_favorite': favorite is None})
+    flash(message, 'success')
+    return redirect(request.referrer if request.referrer and request.referrer.startswith('/') and not request.referrer.startswith('//') else url_for('favorites_page'))
+
+
+# ──────────────────────────────────────────────────────────────
 #  ИНИЦИАЛИЗАЦИЯ БД
 # ──────────────────────────────────────────────────────────────
 
 def init_db():
     with app.app_context():
         db.create_all()
-        # Только демо-пользователь. Треки без реальных файлов не создаём —
-        # иначе «Слушать» на главной/в библиотеке ведёт на 404.
-        if Users.query.count() == 0:
-            demo = Users(username='demo', email='demo@musicflow.com')
-            demo.set_password('Demo@1234')
-            db.session.add(demo)
-            db.session.commit()
-            print('[*] Создан демо-пользователь: demo / Demo@1234')
+        # Пользователи создаются только через регистрацию. Не создаём
+        # аккаунт с известным демо-паролем автоматически.
 
 
 
@@ -338,14 +470,18 @@ def api_error(message: str, status: int = 400):
 
 
 @app.route('/api/songs', methods=['GET'])
-@csrf.exempt
 def api_get_songs():
-    limit = request.args.get('limit', type=int)
+    # Ограничиваем размер ответа, чтобы большой каталог не перегружал сервер
+    # и браузер. Даже если клиент запросит limit=100000, вернём максимум 100.
+    limit = request.args.get('limit', default=50, type=int)
     offset = request.args.get('offset', default=0, type=int)
+    limit = min(max(limit or 50, 1), 100)
+    offset = max(offset or 0, 0)
+
     sort = request.args.get('sort', default='date')
-    order = request.args.get('order', default='desc')
-    genre = request.args.get('genre')
-    search = request.args.get('search')
+    order = request.args.get('order', default='desc').lower()
+    genre = (request.args.get('genre') or '').strip()[:50]
+    search = (request.args.get('search') or '').strip()[:100]
 
     query = Song.query
 
@@ -366,14 +502,10 @@ def api_get_songs():
         'artist': Song.artist,
     }
     sort_col = sort_map.get(sort, Song.upload_date)
-    query = query.order_by(sort_col.desc() if order == 'desc' else sort_col.asc())
+    query = query.order_by(sort_col.desc() if order == 'desc' else sort_col.asc(), Song.id.asc())
 
     total = query.count()
-    songs = (
-        query.offset(offset).limit(limit).all()
-        if limit
-        else query.offset(offset).all()
-    )
+    songs = query.offset(offset).limit(limit).all()
 
     return jsonify({
         'success': True,
@@ -385,7 +517,6 @@ def api_get_songs():
 
 
 @app.route('/api/songs/<int:song_id>', methods=['GET'])
-@csrf.exempt
 def api_get_song(song_id):
     song = db.session.get(Song, song_id)
     if not song:
@@ -394,9 +525,8 @@ def api_get_song(song_id):
 
 
 @app.route('/api/songs/top', methods=['GET'])
-@csrf.exempt
 def api_top_songs():
-    limit = request.args.get('limit', default=10, type=int)
+    limit = min(max(request.args.get('limit', default=10, type=int) or 10, 1), 100)
     songs = Song.query.order_by(Song.plays.desc()).limit(limit).all()
     return jsonify({
         'success': True,
@@ -406,9 +536,8 @@ def api_top_songs():
 
 
 @app.route('/api/songs/new', methods=['GET'])
-@csrf.exempt
 def api_new_songs():
-    limit = request.args.get('limit', default=10, type=int)
+    limit = min(max(request.args.get('limit', default=10, type=int) or 10, 1), 100)
     songs = Song.query.order_by(Song.upload_date.desc()).limit(limit).all()
     return jsonify({
         'success': True,
@@ -418,7 +547,6 @@ def api_new_songs():
 
 
 @app.route('/api/genres', methods=['GET'])
-@csrf.exempt
 def api_genres():
     results = (
         db.session.query(Song.genre, db.func.count(Song.id).label('count'))
@@ -430,7 +558,6 @@ def api_genres():
 
 
 @app.route('/api/stats', methods=['GET'])
-@csrf.exempt
 def api_stats():
     total_songs = Song.query.count()
     total_users = Users.query.count()

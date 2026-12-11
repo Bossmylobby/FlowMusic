@@ -4,7 +4,7 @@ services:
     ports:
       - "5000:5000"
     environment:
-      SECRET_KEY: ${SECRET_KEY:-change-me-in-production-use-long-random-string}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env before starting Docker Compose}
       FLASK_DEBUG: "0"
     volumes:
       - ./instance:/app/instance
